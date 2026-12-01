@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, embeddedPlayerModeForPage, isRedirectableYouTubeUrl, localContentUrl, normalizeSettings, screenshotFilename, withRedirectedMarker } from "./core";
+import { DEFAULT_SETTINGS, embeddedPlayerModeForPage, isRedirectableYouTubeUrl, localContentUrl, normalizeSettings, screenshotFilename, withRedirectedMarker, youtubeVideoId } from "./core";
 import { EnhanceConfiguration, PLAYBACK_QUALITY_ORDER, validateEnhanceConfiguration, validateEnhanceContext, validatePlayerCommand, validatePlayerEvent, validateScreenshotRequest } from "./contract";
 import { defaultPairedInstance, PairedInstance, PairedInstances, pairedInstanceForPage, PAIRED_INSTANCES_KEY } from "./instances";
 import { PAIRED_INSTANCE_CONTENT_SCRIPT_ID, pairedInstanceContentScriptMatches } from "./content-registration";
@@ -125,26 +125,35 @@ async function sourceChannelId(tabId: number, videoId: string): Promise<string |
   return validChannelId(channelId) ? channelId : null;
 }
 
-/* The subscribe and "Add to playlist" buttons on a source-site watch page. */
+/*
+ * The subscribe and "Add to playlist" buttons on a source-site watch page.
+ * Every request must be about the video the tab shows, and a follow about
+ * that video's channel, so the page cannot steer the instance elsewhere.
+ */
 async function library(message: any, sender: any) {
-  if (sender.tab?.id == null || sender.frameId !== 0 || !isSourceSiteTopPage(sender.url || "")) throw new Error(t("libraryFailed"));
+  const tabId = sender.tab?.id;
+  if (tabId == null || sender.frameId !== 0 || !isSourceSiteTopPage(sender.url || "")) throw new Error(t("libraryFailed"));
+  const videoId = youtubeVideoId(sender.url);
+  if (!validVideoId(videoId) || message.videoId !== videoId) throw new Error(t("libraryFailed"));
   const { instanceUrl } = await settings();
   switch (message.action) {
     case "channel": {
-      if (!validVideoId(message.videoId)) break;
-      const channelId = await sourceChannelId(sender.tab.id, message.videoId);
+      const channelId = await sourceChannelId(tabId, videoId);
       if (!channelId) return { ok: false, retry: true };
       const followed = await channelFollowed(instanceUrl, channelId);
       return followed.ok ? { ok: true, channelId, followed: followed.value } : followed;
     }
-    case "follow":
-      return setChannelFollowed(instanceUrl, message.channelId, message.followed === true);
+    case "follow": {
+      const channelId = await sourceChannelId(tabId, videoId);
+      if (!channelId || channelId !== message.channelId) break;
+      return setChannelFollowed(instanceUrl, channelId, message.followed === true);
+    }
     case "playlists":
-      return videoPlaylists(instanceUrl, message.videoId);
+      return videoPlaylists(instanceUrl, videoId);
     case "playlist-video":
-      return setPlaylistVideo(instanceUrl, message.playlistId, message.videoId, message.present === true);
+      return setPlaylistVideo(instanceUrl, message.playlistId, videoId, message.present === true);
     case "create-playlist":
-      return createPlaylistWithVideo(instanceUrl, typeof message.name === "string" ? message.name : "", message.videoId);
+      return createPlaylistWithVideo(instanceUrl, typeof message.name === "string" ? message.name : "", videoId);
   }
   return { ok: false, error: t("libraryFailed") };
 }
