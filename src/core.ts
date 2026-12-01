@@ -47,8 +47,8 @@ function withInstancePath(instanceUrl: string, path: string, search = ""): strin
 }
 
 /** An API address on the instance, keeping a reverse-proxy base path. */
-export function instanceApiUrl(instanceUrl: string, path: string): string | null {
-  return withInstancePath(instanceUrl, `/api${path}`);
+export function instanceApiUrl(instanceUrl: string, path: string, search = ""): string | null {
+  return withInstancePath(instanceUrl, `/api${path}`, search);
 }
 
 export function hasNoRedirectMarker(input: string): boolean {

@@ -5,6 +5,8 @@ import { PAIRED_INSTANCE_CONTENT_SCRIPT_ID, pairedInstanceContentScriptMatches }
 import { t } from "./i18n";
 import { callApi, ext } from "./webext";
 import { operateYouTubeCaptions } from "./youtube-captions";
+import { isSourceSiteTopPage } from "./handoff";
+import { channelFollowed, createPlaylistWithVideo, setChannelFollowed, setPlaylistVideo, validChannelId, validVideoId, videoPlaylists } from "./library";
 import { SAVE_FOR_LATER_LINK_MENU, SAVE_FOR_LATER_PAGE_MENU, SAVE_FOR_LATER_TARGETS, saveForLater, saveForLaterVideoId, type SaveOutcome } from "./saveForLater";
 
 async function settings() {
@@ -106,6 +108,47 @@ ext.contextMenus?.onClicked?.addListener(async (info: any, tab: any) => {
   await reportSave(tab?.id, await saveForLater(saveForLaterVideoId(info), config.instanceUrl));
 });
 
+/** The channel of the video the source-site player has loaded, read from the page's own player. */
+async function sourceChannelId(tabId: number, videoId: string): Promise<string | null> {
+  const results = await callApi<any[]>(ext.scripting, "executeScript", {
+    target: { tabId, frameIds: [0] },
+    world: "MAIN",
+    args: [videoId],
+    func: (expected: string) => {
+      const player = document.getElementById("movie_player") as any;
+      const candidates = [player?.getPlayerResponse?.()?.videoDetails, (window as any).ytInitialPlayerResponse?.videoDetails];
+      const details = candidates.find((entry) => entry?.videoId === expected);
+      return typeof details?.channelId === "string" ? details.channelId : null;
+    },
+  }).catch(() => []);
+  const channelId = results?.[0]?.result;
+  return validChannelId(channelId) ? channelId : null;
+}
+
+/* The subscribe and "Add to playlist" buttons on a source-site watch page. */
+async function library(message: any, sender: any) {
+  if (sender.tab?.id == null || sender.frameId !== 0 || !isSourceSiteTopPage(sender.url || "")) throw new Error(t("libraryFailed"));
+  const { instanceUrl } = await settings();
+  switch (message.action) {
+    case "channel": {
+      if (!validVideoId(message.videoId)) break;
+      const channelId = await sourceChannelId(sender.tab.id, message.videoId);
+      if (!channelId) return { ok: false, retry: true };
+      const followed = await channelFollowed(instanceUrl, channelId);
+      return followed.ok ? { ok: true, channelId, followed: followed.value } : followed;
+    }
+    case "follow":
+      return setChannelFollowed(instanceUrl, message.channelId, message.followed === true);
+    case "playlists":
+      return videoPlaylists(instanceUrl, message.videoId);
+    case "playlist-video":
+      return setPlaylistVideo(instanceUrl, message.playlistId, message.videoId, message.present === true);
+    case "create-playlist":
+      return createPlaylistWithVideo(instanceUrl, typeof message.name === "string" ? message.name : "", message.videoId);
+  }
+  return { ok: false, error: t("libraryFailed") };
+}
+
 ext.commands?.onCommand.addListener(async (command: string) => {
   if (command === "toggle-redirect") {
     const current = await settings();
@@ -199,6 +242,10 @@ ext.runtime.onMessage.addListener((message: any, sender: any, sendResponse: (val
   }
   if (message?.type === "ytze-player-command") {
     void routePlayerCommand(message.command, sender).then(sendResponse, (error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+  if (message?.type === "ytze-library") {
+    void library(message, sender).then(sendResponse, (error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
   if (message?.type === "ytze-trigger-active-capture") {

@@ -121,5 +121,20 @@
   "activeEmbeddedPlayerNotFound": { "message": "Kein aktiver eingebetteter Player gefunden" },
   "activeTabNotFound": { "message": "Kein aktiver Tab gefunden" },
   "captureOutsideYouTubeRejected": { "message": "Ein Screenshot außerhalb des eingebetteten Players wurde abgelehnt" },
-  "playerPositionFailed": { "message": "Die Position des Players konnte nicht bestimmt werden" }
+  "playerPositionFailed": { "message": "Die Position des Players konnte nicht bestimmt werden" },
+  "subscribe": { "message": "Abonnieren" },
+  "subscribed": { "message": "Abonniert" },
+  "subscribeInYtZero": { "message": "Diesen Kanal in YT Zero abonnieren" },
+  "subscribedToast": { "message": "In YT Zero abonniert" },
+  "unsubscribedToast": { "message": "Abo in YT Zero beendet" },
+  "addToPlaylist": { "message": "Zur Playlist hinzufügen" },
+  "saveVideoTo": { "message": "Video speichern in…" },
+  "newPlaylist": { "message": "Neue Playlist" },
+  "playlistName": { "message": "Name der Playlist" },
+  "createPlaylist": { "message": "Erstellen" },
+  "noPlaylists": { "message": "Noch keine Playlists" },
+  "loadingPlaylists": { "message": "Wird geladen…" },
+  "addedToPlaylist": { "message": "Hinzugefügt zu" },
+  "removedFromPlaylist": { "message": "Entfernt aus" },
+  "libraryFailed": { "message": "In YT Zero ist etwas schiefgelaufen." }
 }
