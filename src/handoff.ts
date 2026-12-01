@@ -1,11 +1,14 @@
-import { handoffWatchUrl, withRedirectedMarker } from "./core";
+import { handoffWatchUrl, withRedirectedMarker, youtubeVideoId } from "./core";
 import { t } from "./i18n";
+import { closePlaylistMenu, createPlaylistButton, createSubscribeButton, WATCH_ACTIONS_STYLE } from "./watchActions";
 
 /*
- * A YT Zero button next to the subscribe button on a source-site watch page.
- * It pauses the source player and opens the same video in the default
+ * Buttons in place of the subscribe button on a source-site watch page:
+ * subscribe (in YT Zero), "Add to playlist" (YT Zero playlists) and YT Zero.
+ * The last pauses the source player and opens the same video in the default
  * instance at the position reached; Ctrl/Cmd-click opens it in a new tab.
  */
+export const WATCH_ACTIONS_ID = "ytze-watch-actions";
 export const HANDOFF_BUTTON_ID = "ytze-handoff-button";
 const HANDOFF_STYLE_ID = "ytze-handoff-style";
 const ANCHOR_SELECTOR = "ytd-watch-metadata #subscribe-button";
@@ -13,11 +16,12 @@ const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const PLAY_PATH = "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z";
 
 const STYLE = `
-#${HANDOFF_BUTTON_ID}{display:inline-flex;align-items:center;gap:6px;flex:none;box-sizing:border-box;height:36px;margin-left:8px;padding:0 16px 0 10px;border:0;border-radius:18px;background:#0a5fff;color:#fff;font:500 14px/36px "Roboto","Arial",sans-serif;white-space:nowrap;cursor:pointer}
+ytd-watch-metadata #subscribe-button{display:none!important}
+#${WATCH_ACTIONS_ID}{display:inline-flex;align-items:center;gap:8px;flex:none;margin-left:12px}
+#${HANDOFF_BUTTON_ID}{padding:0 16px 0 10px;background:#0a5fff;color:#fff}
 #${HANDOFF_BUTTON_ID}:hover{background:#004fe0}
-#${HANDOFF_BUTTON_ID}:focus-visible{outline:2px solid currentColor;outline-offset:2px}
-#${HANDOFF_BUTTON_ID} svg{width:18px;height:18px;fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round}
-`;
+#${HANDOFF_BUTTON_ID} svg{width:18px;height:18px;margin:0;fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round}
+${WATCH_ACTIONS_STYLE}`;
 
 export function isSourceSiteTopPage(input: string): boolean {
   try {
@@ -39,6 +43,7 @@ function createButton(instanceUrl: () => string) {
   const button = document.createElement("button");
   button.id = HANDOFF_BUTTON_ID;
   button.type = "button";
+  button.className = "ytze-watch-button";
   button.setAttribute("aria-label", t("watchInYtZero"));
   const icon = document.createElementNS(SVG_NAMESPACE, "svg");
   icon.setAttribute("viewBox", "0 0 24 24");
@@ -72,17 +77,26 @@ export function installHandoffButton(instanceUrl: () => string): () => void {
   let pending = 0;
   const render = () => {
     pending = 0;
-    const existing = document.getElementById(HANDOFF_BUTTON_ID);
+    const existing = document.getElementById(WATCH_ACTIONS_ID);
     const url = instanceUrl();
-    const anchor = url && handoffWatchUrl(location.href, url, 0) ? document.querySelector(ANCHOR_SELECTOR) : null;
-    if (!anchor) {
+    const videoId = youtubeVideoId(location.href);
+    const anchor = url && videoId && handoffWatchUrl(location.href, url, 0) ? document.querySelector(ANCHOR_SELECTOR) : null;
+    if (!anchor || !videoId) {
       existing?.remove();
+      closePlaylistMenu();
+      // Without our buttons the page keeps its own subscribe button.
+      document.getElementById(HANDOFF_STYLE_ID)?.remove();
       return;
     }
-    if (existing && existing.previousElementSibling === anchor) return;
+    if (existing && existing.previousElementSibling === anchor && existing.dataset.videoId === videoId) return;
     existing?.remove();
+    closePlaylistMenu();
     ensureStyle();
-    anchor.after(createButton(instanceUrl));
+    const actions = document.createElement("span");
+    actions.id = WATCH_ACTIONS_ID;
+    actions.dataset.videoId = videoId;
+    actions.append(createSubscribeButton(videoId), createPlaylistButton(videoId), createButton(instanceUrl));
+    anchor.after(actions);
   };
   const schedule = () => {
     if (!pending) pending = window.setTimeout(render, 200);
@@ -95,7 +109,8 @@ export function installHandoffButton(instanceUrl: () => string): () => void {
     observer.disconnect();
     document.removeEventListener("yt-navigate-finish", schedule);
     if (pending) window.clearTimeout(pending);
-    document.getElementById(HANDOFF_BUTTON_ID)?.remove();
+    closePlaylistMenu();
+    document.getElementById(WATCH_ACTIONS_ID)?.remove();
     document.getElementById(HANDOFF_STYLE_ID)?.remove();
   };
 }

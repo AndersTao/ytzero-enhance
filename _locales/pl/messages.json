@@ -121,5 +121,20 @@
   "activeEmbeddedPlayerNotFound": { "message": "Nie znaleziono aktywnego osadzonego odtwarzacza" },
   "activeTabNotFound": { "message": "Nie znaleziono aktywnej karty" },
   "captureOutsideYouTubeRejected": { "message": "Odrzucono zrzut spoza osadzonego odtwarzacza" },
-  "playerPositionFailed": { "message": "Nie udało się ustalić położenia odtwarzacza" }
+  "playerPositionFailed": { "message": "Nie udało się ustalić położenia odtwarzacza" },
+  "subscribe": { "message": "Subskrybuj" },
+  "subscribed": { "message": "Subskrybujesz" },
+  "subscribeInYtZero": { "message": "Subskrybuj ten kanał w YT Zero" },
+  "subscribedToast": { "message": "Subskrybujesz w YT Zero" },
+  "unsubscribedToast": { "message": "Anulowano subskrypcję w YT Zero" },
+  "addToPlaylist": { "message": "Dodaj do playlisty" },
+  "saveVideoTo": { "message": "Zapisz film w…" },
+  "newPlaylist": { "message": "Nowa playlista" },
+  "playlistName": { "message": "Nazwa playlisty" },
+  "createPlaylist": { "message": "Utwórz" },
+  "noPlaylists": { "message": "Brak playlist" },
+  "loadingPlaylists": { "message": "Wczytywanie…" },
+  "addedToPlaylist": { "message": "Dodano do" },
+  "removedFromPlaylist": { "message": "Usunięto z" },
+  "libraryFailed": { "message": "Coś poszło nie tak w YT Zero." }
 }
