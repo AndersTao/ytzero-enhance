@@ -21,11 +21,15 @@ import { callApi, ext } from "./webext";
  */
 export const EMBED_ACTIONS_ID = "ytze-embed-actions";
 const EMBED_STYLE_ID = "ytze-embed-style";
+// The toast stays under the bar and menu (see STYLE): anything over them,
+// even its shadow, would count as covering them and hold their clicks back.
 // Smaller than this, three buttons would cover the video.
 const MIN_WIDTH = 400;
 const MIN_HEIGHT = 220;
 // How long a bar or menu must have been in plain view before a click on it counts.
 const STEADY_MS = 600;
+// How long the pointer must have rested on a control before a click on it counts.
+const REST_MS = 350;
 // How long the buttons stay after the pointer last moved over a playing video.
 const IDLE_MS = 3_000;
 
@@ -35,6 +39,7 @@ ${HANDOFF_BUTTON_STYLE}
 #${EMBED_ACTIONS_ID}{position:fixed;top:60px;right:12px;z-index:2147483000;display:flex;gap:8px;transition:opacity .25s}
 #${EMBED_ACTIONS_ID}[hidden]{display:none}
 #${PLAYLIST_MENU_ID}{z-index:2147483001!important}
+#ytze-toast{z-index:2147482000!important}
 #${EMBED_ACTIONS_ID}[data-hidden="true"]{opacity:0;pointer-events:none}
 #${EMBED_ACTIONS_ID} .ytze-watch-button{height:32px;padding:0 14px;font-size:13px;line-height:32px;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 #${EMBED_ACTIONS_ID} #${HANDOFF_BUTTON_ID}{padding:0 14px 0 10px}
@@ -53,9 +58,12 @@ export async function embedActionsAllowed(): Promise<boolean> {
 const VISIBILITY_TRACKED = typeof IntersectionObserverEntry !== "undefined" && "isVisible" in IntersectionObserverEntry.prototype;
 
 /**
- * Whether the bar or menu holding a clicked element has been fully on screen,
- * uncovered and unfaded for a little while, so the page cannot uncover it
- * just in time for a click aimed at something else.
+ * Whether a click in the bar or menu may act. The bar or menu holding it must
+ * have been fully on screen, uncovered and unfaded for a little while, so the
+ * page cannot uncover it just in time; and the pointer must have rested on
+ * that very control for a moment, so the page cannot slide the frame under a
+ * pointer about to click something of its own. A control worked from the
+ * keyboard has focus instead, which the page around the frame cannot give it.
  */
 function visibilityGate() {
   const visibleSince = new WeakMap<Element, number>();
@@ -66,12 +74,41 @@ function visibilityGate() {
       else if (!visibleSince.has(entry.target)) visibleSince.set(entry.target, entry.time);
     }
   }, { trackVisibility: true, delay: 100 } as IntersectionObserverInit);
+  // A playlist row's box sits in its label: the row is one control.
+  const control = (element: Element | null) => element?.closest("label") ?? element?.closest("button, input") ?? null;
+  let hovered: Element | null = null;
+  let hoveredSince = 0;
+  let keyboard = false;
+  const over = (event: PointerEvent) => {
+    keyboard = false;
+    const next = control(event.target as Element | null);
+    if (next !== hovered) {
+      hovered = next;
+      hoveredSince = event.timeStamp;
+    }
+  };
+  const key = () => { keyboard = true; };
+  document.addEventListener("pointerover", over, true);
+  document.addEventListener("pointermove", over, true);
+  document.addEventListener("keydown", key, true);
   const mayAct: ClickGuard = (target) => {
     const holder = target.closest(`#${EMBED_ACTIONS_ID}, #${PLAYLIST_MENU_ID}`);
     const since = holder ? visibleSince.get(holder) : undefined;
-    return since !== undefined && performance.now() - since >= STEADY_MS;
+    if (since === undefined || performance.now() - since < STEADY_MS) return false;
+    const aimed = control(target);
+    if (keyboard) return Boolean(aimed && document.activeElement && aimed.contains(document.activeElement));
+    return Boolean(aimed && hovered === aimed && performance.now() - hoveredSince >= REST_MS);
   };
-  return { mayAct, watch: (element: Element) => observer.observe(element), stop: () => observer.disconnect() };
+  return {
+    mayAct,
+    watch: (element: Element) => observer.observe(element),
+    stop: () => {
+      observer.disconnect();
+      document.removeEventListener("pointerover", over, true);
+      document.removeEventListener("pointermove", over, true);
+      document.removeEventListener("keydown", key, true);
+    },
+  };
 }
 
 function player() {
