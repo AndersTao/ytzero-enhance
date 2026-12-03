@@ -30,6 +30,8 @@ const MIN_HEIGHT = 220;
 const STEADY_MS = 600;
 // How long the pointer must have rested on a control before a click on it counts.
 const REST_MS = 350;
+// How soon after Enter or Space the click it makes arrives.
+const KEY_CLICK_MS = 500;
 // How long the buttons stay after the pointer last moved over a playing video.
 const IDLE_MS = 3_000;
 
@@ -62,8 +64,8 @@ const VISIBILITY_TRACKED = typeof IntersectionObserverEntry !== "undefined" && "
  * have been fully on screen, uncovered and unfaded for a little while, so the
  * page cannot uncover it just in time; and the pointer must have rested on
  * that very control for a moment, so the page cannot slide the frame under a
- * pointer about to click something of its own. A control worked from the
- * keyboard has focus instead, which the page around the frame cannot give it.
+ * pointer about to click something of its own. A click the keyboard makes
+ * needs Enter or Space pressed on that control, which has focus, just before.
  */
 function visibilityGate() {
   const visibleSince = new WeakMap<Element, number>();
@@ -78,26 +80,42 @@ function visibilityGate() {
   const control = (element: Element | null) => element?.closest("label") ?? element?.closest("button, input") ?? null;
   let hovered: Element | null = null;
   let hoveredSince = 0;
-  let keyboard = false;
+  // The last Enter or Space, for a click the keyboard makes on the control it was pressed on.
+  let pressed: { target: Element | null; at: number } | null = null;
+  const forget = () => {
+    hovered = null;
+    hoveredSince = 0;
+  };
   const over = (event: PointerEvent) => {
-    keyboard = false;
     const next = control(event.target as Element | null);
-    if (next !== hovered) {
+    // Arriving from outside the frame, or onto another control, starts the wait over.
+    if (next !== hovered || !event.relatedTarget) {
       hovered = next;
       hoveredSince = event.timeStamp;
     }
   };
-  const key = () => { keyboard = true; };
+  const out = (event: PointerEvent) => {
+    const to = event.relatedTarget as Node | null;
+    if (!to || !hovered?.contains(to)) forget();
+  };
+  const down = () => { pressed = null; };
+  const key = (event: KeyboardEvent) => {
+    pressed = event.key === "Enter" || event.key === " " ? { target: event.target as Element | null, at: event.timeStamp } : null;
+  };
   document.addEventListener("pointerover", over, true);
-  document.addEventListener("pointermove", over, true);
-  document.addEventListener("keydown", key, true);
+  document.addEventListener("pointerout", out, true);
+  document.addEventListener("pointerdown", down, true);
+  // On the window, which hears keys before the menu's own listeners stop them.
+  window.addEventListener("keydown", key, true);
   const mayAct: ClickGuard = (target) => {
     const holder = target.closest(`#${EMBED_ACTIONS_ID}, #${PLAYLIST_MENU_ID}`);
     const since = holder ? visibleSince.get(holder) : undefined;
     if (since === undefined || performance.now() - since < STEADY_MS) return false;
     const aimed = control(target);
-    if (keyboard) return Boolean(aimed && document.activeElement && aimed.contains(document.activeElement));
-    return Boolean(aimed && hovered === aimed && performance.now() - hoveredSince >= REST_MS);
+    if (!aimed) return false;
+    const now = performance.now();
+    if (pressed && now - pressed.at < KEY_CLICK_MS && pressed.target && aimed.contains(pressed.target) && document.activeElement === pressed.target) return true;
+    return hovered === aimed && now - hoveredSince >= REST_MS;
   };
   return {
     mayAct,
@@ -105,8 +123,9 @@ function visibilityGate() {
     stop: () => {
       observer.disconnect();
       document.removeEventListener("pointerover", over, true);
-      document.removeEventListener("pointermove", over, true);
-      document.removeEventListener("keydown", key, true);
+      document.removeEventListener("pointerout", out, true);
+      document.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", key, true);
     },
   };
 }
