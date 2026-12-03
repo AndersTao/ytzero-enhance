@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, embeddedPlayerModeForPage, isRedirectableYouTubeUrl, localContentUrl, normalizeSettings, screenshotFilename, withRedirectedMarker, youtubeVideoId } from "./core";
+import { DEFAULT_SETTINGS, embeddedPlayerModeForPage, handoffWatchUrl, isRedirectableYouTubeUrl, localContentUrl, normalizeSettings, screenshotFilename, withRedirectedMarker, youtubeVideoId } from "./core";
 import { EnhanceConfiguration, PLAYBACK_QUALITY_ORDER, validateEnhanceConfiguration, validateEnhanceContext, validatePlayerCommand, validatePlayerEvent, validateScreenshotRequest } from "./contract";
 import { defaultPairedInstance, PairedInstance, PairedInstances, pairedInstanceForPage, PAIRED_INSTANCES_KEY } from "./instances";
 import { PAIRED_INSTANCE_CONTENT_SCRIPT_ID, pairedInstanceContentScriptMatches } from "./content-registration";
@@ -109,9 +109,9 @@ ext.contextMenus?.onClicked?.addListener(async (info: any, tab: any) => {
 });
 
 /** The channel of the video the source-site player has loaded, read from the page's own player. */
-async function sourceChannelId(tabId: number, videoId: string): Promise<string | null> {
+async function sourceChannelId(tabId: number, videoId: string, frameId = 0): Promise<string | null> {
   const results = await callApi<any[]>(ext.scripting, "executeScript", {
-    target: { tabId, frameIds: [0] },
+    target: { tabId, frameIds: [frameId] },
     world: "MAIN",
     args: [videoId],
     func: (expected: string) => {
@@ -125,26 +125,51 @@ async function sourceChannelId(tabId: number, videoId: string): Promise<string |
   return validChannelId(channelId) ? channelId : null;
 }
 
+/**
+ * A source-site player embedded on some other site: the video it plays, or
+ * null. Not one on the source site itself, nor on an instance page, whose
+ * embeds are YT Zero's own player. A tab's address is only known on sites the
+ * extension may access, and those are the ones ruled out here.
+ */
+async function foreignEmbedVideoId(sender: any): Promise<string | null> {
+  if (sender.tab?.id == null || !sender.frameId || !isYouTubeFrameUrl(sender.url || "")) return null;
+  const page = sender.tab.url || "";
+  if (isSourceSiteTopPage(page) || pairedInstanceForPage(await pairedInstances(), page)) return null;
+  const videoId = youtubeVideoIdFromFrame(sender.url);
+  return validVideoId(videoId) ? videoId : null;
+}
+
 /*
- * The subscribe and "Add to playlist" buttons on a source-site watch page.
- * Every request must be about the video the tab shows, and a follow about
- * that video's channel, so the page cannot steer the instance elsewhere.
+ * The subscribe and "Add to playlist" buttons on a source-site watch page, or
+ * in a source-site player embedded on another site. Every request must be
+ * about the video the tab (or that frame) shows, and a follow about that
+ * video's channel, so the page cannot steer the instance elsewhere.
  */
 async function library(message: any, sender: any) {
   const tabId = sender.tab?.id;
-  if (tabId == null || sender.frameId !== 0 || !isSourceSiteTopPage(sender.url || "")) throw new Error(t("libraryFailed"));
-  const videoId = youtubeVideoId(sender.url);
+  const embedded = sender.frameId ? await foreignEmbedVideoId(sender) : null;
+  if (tabId == null || (!embedded && (sender.frameId !== 0 || !isSourceSiteTopPage(sender.url || "")))) throw new Error(t("libraryFailed"));
+  const videoId = embedded ?? youtubeVideoId(sender.url);
+  const frameId = embedded ? sender.frameId : 0;
   if (!validVideoId(videoId) || message.videoId !== videoId) throw new Error(t("libraryFailed"));
   const { instanceUrl } = await settings();
   switch (message.action) {
     case "channel": {
-      const channelId = await sourceChannelId(tabId, videoId);
+      const channelId = await sourceChannelId(tabId, videoId, frameId);
       if (!channelId) return { ok: false, retry: true };
       const followed = await channelFollowed(instanceUrl, channelId);
       return followed.ok ? { ok: true, channelId, followed: followed.value } : followed;
     }
+    case "open": {
+      // The embed's YT Zero button: a new tab, since a frame cannot move the page it sits in.
+      const seconds = typeof message.seconds === "number" ? message.seconds : 0;
+      const destination = withRedirectedMarker(handoffWatchUrl(`https://www.youtube.com/watch?v=${videoId}`, instanceUrl, seconds));
+      if (!embedded || !destination) break;
+      await callApi(ext.tabs, "create", { url: destination, openerTabId: tabId, ...(typeof sender.tab.index === "number" ? { index: sender.tab.index + 1 } : {}) });
+      return { ok: true, value: true };
+    }
     case "follow": {
-      const channelId = await sourceChannelId(tabId, videoId);
+      const channelId = await sourceChannelId(tabId, videoId, frameId);
       if (!channelId || channelId !== message.channelId) break;
       return setChannelFollowed(instanceUrl, channelId, message.followed === true);
     }
@@ -251,6 +276,11 @@ ext.runtime.onMessage.addListener((message: any, sender: any, sendResponse: (val
   }
   if (message?.type === "ytze-player-command") {
     void routePlayerCommand(message.command, sender).then(sendResponse, (error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+  if (message?.type === "ytze-embed-actions") {
+    void Promise.all([foreignEmbedVideoId(sender), settings()])
+      .then(([videoId, local]) => sendResponse({ allowed: Boolean(videoId && local.instanceUrl) }), () => sendResponse({ allowed: false }));
     return true;
   }
   if (message?.type === "ytze-library") {

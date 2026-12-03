@@ -12,6 +12,7 @@ import { callApi, ext } from "./webext";
 export const SUBSCRIBE_BUTTON_ID = "ytze-subscribe-button";
 export const PLAYLIST_BUTTON_ID = "ytze-playlist-button";
 export const PLAYLIST_MENU_ID = "ytze-playlist-menu";
+export const SUBSCRIBE_RETRY_EVENT = "ytze-subscribe-retry";
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const CHECK_PATH = "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z";
 const PLAYLIST_ADD_PATH = "M14 10H3v2h11v-2zm0-4H3v2h11V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM3 16h7v-2H3v2z";
@@ -70,12 +71,20 @@ function icon(path: string) {
   return svg;
 }
 
+/**
+ * Whether a click on an element may act. Always on the source site's own
+ * watch page; an embed on another site passes one that checks the page has
+ * not hidden or covered the player to steer a click onto it.
+ */
+export type ClickGuard = (target: Element) => boolean;
+const anyClick: ClickGuard = () => true;
+
 function wait(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 /** Follows or unfollows the video's channel in YT Zero. Starts disabled until the state is known. */
-export function createSubscribeButton(videoId: string) {
+export function createSubscribeButton(videoId: string, mayAct: ClickGuard = anyClick) {
   const button = document.createElement("button");
   button.id = SUBSCRIBE_BUTTON_ID;
   button.type = "button";
@@ -110,7 +119,7 @@ export function createSubscribeButton(videoId: string) {
   };
   button.addEventListener("click", async (event) => {
     // Only the user's own click, never one the page makes up.
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || !mayAct(button)) return;
     if (!channelId) {
       if (lastError) showPageToast(lastError, "error");
       void load();
@@ -128,6 +137,11 @@ export function createSubscribeButton(videoId: string) {
     show();
     showPageToast(t(followed ? "subscribedToast" : "unsubscribedToast"), "success");
   });
+  // An embedded player names the channel only once it plays; the embed asks
+  // again then. Looking it up changes nothing, so anyone may ask.
+  button.addEventListener(SUBSCRIBE_RETRY_EVENT, () => {
+    if (!channelId && !button.disabled) void load();
+  });
   show();
   void load();
   return button;
@@ -139,7 +153,7 @@ export function closePlaylistMenu() {
   closeOpenMenu?.();
 }
 
-function playlistRow(playlist: LibraryPlaylist, videoId: string) {
+function playlistRow(playlist: LibraryPlaylist, videoId: string, mayAct: ClickGuard) {
   const label = document.createElement("label");
   const box = document.createElement("input");
   box.type = "checkbox";
@@ -150,7 +164,7 @@ function playlistRow(playlist: LibraryPlaylist, videoId: string) {
   label.append(box, name);
   box.addEventListener("change", async (event) => {
     const present = box.checked;
-    if (!event.isTrusted) {
+    if (!event.isTrusted || !mayAct(box)) {
       box.checked = !present;
       return;
     }
@@ -167,7 +181,7 @@ function playlistRow(playlist: LibraryPlaylist, videoId: string) {
   return label;
 }
 
-function openPlaylistMenu(button: HTMLElement, videoId: string) {
+function openPlaylistMenu(button: HTMLElement, videoId: string, mayAct: ClickGuard) {
   closePlaylistMenu();
   // Plain page DOM, not a shadow root: the source site's hotkeys skip an
   // event only when its target is a field, and a shadow root would hide that.
@@ -215,7 +229,7 @@ function openPlaylistMenu(button: HTMLElement, videoId: string) {
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || !mayAct(create)) return;
     const name = nameInput.value.trim();
     if (!name) return;
     create.disabled = true;
@@ -228,7 +242,7 @@ function openPlaylistMenu(button: HTMLElement, videoId: string) {
       return;
     }
     status.textContent = "";
-    list.append(playlistRow(result.value, videoId));
+    list.append(playlistRow(result.value, videoId, mayAct));
     nameInput.value = "";
     form.hidden = true;
     newButton.hidden = false;
@@ -286,7 +300,7 @@ function openPlaylistMenu(button: HTMLElement, videoId: string) {
       status.textContent = result.error;
     } else {
       status.textContent = result.value.length ? "" : t("noPlaylists");
-      list.append(...result.value.map((playlist: LibraryPlaylist) => playlistRow(playlist, videoId)));
+      list.append(...result.value.map((playlist: LibraryPlaylist) => playlistRow(playlist, videoId, mayAct)));
       list.querySelector("input")?.focus();
     }
     place();
@@ -294,7 +308,7 @@ function openPlaylistMenu(button: HTMLElement, videoId: string) {
 }
 
 /** Opens the profile's YT Zero playlists, like the source site's own "Save" menu. */
-export function createPlaylistButton(videoId: string) {
+export function createPlaylistButton(videoId: string, mayAct: ClickGuard = anyClick) {
   const button = document.createElement("button");
   button.id = PLAYLIST_BUTTON_ID;
   button.type = "button";
@@ -303,9 +317,9 @@ export function createPlaylistButton(videoId: string) {
   button.setAttribute("aria-expanded", "false");
   button.append(icon(PLAYLIST_ADD_PATH), document.createTextNode(t("addToPlaylist")));
   button.addEventListener("click", (event) => {
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || !mayAct(button)) return;
     if (document.getElementById(PLAYLIST_MENU_ID)) closePlaylistMenu();
-    else openPlaylistMenu(button, videoId);
+    else openPlaylistMenu(button, videoId, mayAct);
   });
   return button;
 }

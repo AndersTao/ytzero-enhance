@@ -3,6 +3,7 @@ import { BridgeScreenshotRequest, claimScreenshotRequest, configuredPageMatches,
 import { EMBEDDED_CONFIGURATION_ID, PAIRED_INSTANCES_KEY, parseEmbeddedConfigurationText } from "./instances";
 import { t } from "./i18n";
 import { installHandoffButton, isSourceSiteTopPage } from "./handoff";
+import { embedActionsAllowed, installEmbedActions } from "./embedActions";
 import { showPageToast } from "./toast";
 import { advanceOwnedPlaybackRate, chapterShortcutTarget, DEFAULT_SHORTCUT_BINDINGS, isEditableShortcutEvent, matchingShortcutAction, OwnedPlaybackRate, PARENT_OWNED_SHORTCUT_ACTIONS, shortcutAllowsRepeat, shortcutChordFromEvent, shortcutEventPayload, shortcutOperationBlocked, TemporaryBoostController, type ShortcutAction, type ShortcutBindings } from "./shortcuts";
 import { addApiListener, callApi, ext, extensionContextAvailable, isFirefox, onExtensionContextInvalidated } from "./webext";
@@ -13,6 +14,8 @@ let bridgeContext: EnhanceContext | null = null;
 let playerController: ReturnType<typeof enhanceYouTubePlayer> | null = null;
 let bridgeCleanup: (() => void) | null = null;
 let handoffCleanup: (() => void) | null = null;
+let embedActionsCleanup: (() => void) | null = null;
+let embedActionsToken = 0;
 let playerObserver: MutationObserver | null = null;
 let configurationObserver: MutationObserver | null = null;
 let extensionStatusObserver: MutationObserver | null = null;
@@ -100,6 +103,9 @@ function shutdown(restoreEmbeds = false) {
   bridgeCleanup = null;
   handoffCleanup?.();
   handoffCleanup = null;
+  embedActionsToken++;
+  embedActionsCleanup?.();
+  embedActionsCleanup = null;
   playerObserver?.disconnect();
   playerObserver = null;
   configurationObserver?.disconnect();
@@ -124,6 +130,7 @@ function boot() {
     if (isPairedInstance) markExtensionActiveWhenReady();
     return;
   }
+  bootEmbedActions();
   if (!config.enhancePlayer || !remoteConfig?.enabled || !youtubeVideoId(location.href)) return;
   const videoId = youtubeVideoId(location.href)!;
   const token = ++playerBootToken;
@@ -152,6 +159,16 @@ function boot() {
     start();
     playerObserver = new MutationObserver(start);
     playerObserver.observe(document.documentElement, { childList: true, subtree: true });
+  });
+}
+
+/** The watch-page buttons in a source-site player embedded on another site. */
+function bootEmbedActions() {
+  const videoId = youtubeVideoId(location.href);
+  if (embedActionsCleanup || !config.instanceUrl || !videoId || !/^\/embed\//.test(location.pathname)) return;
+  const token = ++embedActionsToken;
+  void embedActionsAllowed().then((allowed) => {
+    if (allowed && token === embedActionsToken && !embedActionsCleanup && config.instanceUrl) embedActionsCleanup = installEmbedActions(videoId);
   });
 }
 
