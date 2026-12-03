@@ -15,12 +15,15 @@ const ANCHOR_SELECTOR = "ytd-watch-metadata #subscribe-button";
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const PLAY_PATH = "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z";
 
+export const HANDOFF_BUTTON_STYLE = `
+#${HANDOFF_BUTTON_ID}{padding:0 16px 0 10px;background:#0a5fff;color:#fff}
+#${HANDOFF_BUTTON_ID}:hover{background:#004fe0}
+#${HANDOFF_BUTTON_ID} svg{width:18px;height:18px;margin:0;fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round}`;
+
 const STYLE = `
 ytd-watch-metadata #subscribe-button{display:none!important}
 #${WATCH_ACTIONS_ID}{display:inline-flex;align-items:center;gap:8px;flex:none;margin-left:12px}
-#${HANDOFF_BUTTON_ID}{padding:0 16px 0 10px;background:#0a5fff;color:#fff}
-#${HANDOFF_BUTTON_ID}:hover{background:#004fe0}
-#${HANDOFF_BUTTON_ID} svg{width:18px;height:18px;margin:0;fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round}
+${HANDOFF_BUTTON_STYLE}
 ${WATCH_ACTIONS_STYLE}`;
 
 export function isSourceSiteTopPage(input: string): boolean {
@@ -39,7 +42,8 @@ function mainVideo() {
   return document.querySelector<HTMLVideoElement>("video.html5-main-video");
 }
 
-function createButton(instanceUrl: () => string) {
+/** The blue YT Zero button; what it opens, and how, is up to the caller. */
+export function createHandoffButton(open: (event: MouseEvent) => void) {
   const button = document.createElement("button");
   button.id = HANDOFF_BUTTON_ID;
   button.type = "button";
@@ -52,7 +56,12 @@ function createButton(instanceUrl: () => string) {
   path.setAttribute("d", PLAY_PATH);
   icon.append(path);
   button.append(icon, document.createTextNode("YT Zero"));
-  button.addEventListener("click", (event) => {
+  button.addEventListener("click", open);
+  return button;
+}
+
+function createButton(instanceUrl: () => string) {
+  return createHandoffButton((event) => {
     const video = mainVideo();
     const live = Boolean(document.querySelector(".html5-video-player")?.classList.contains("ytp-live"));
     const destination = withRedirectedMarker(handoffWatchUrl(location.href, instanceUrl(), sourcePlayerSeconds(video, live)));
@@ -61,7 +70,6 @@ function createButton(instanceUrl: () => string) {
     if (event.metaKey || event.ctrlKey) window.open(destination, "_blank", "noopener");
     else location.assign(destination);
   });
-  return button;
 }
 
 function ensureStyle() {
