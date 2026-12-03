@@ -84,15 +84,23 @@ ext.webNavigation.onCommitted.addListener(redirect, REDIRECT_FILTER);
 // document, so a click on a video there only fires this event.
 ext.webNavigation.onHistoryStateUpdated?.addListener(redirect, REDIRECT_FILTER);
 
-async function installContextMenus() {
+async function createContextMenus() {
   if (!ext.contextMenus?.create) return;
   await callApi(ext.contextMenus, "removeAll").catch(() => {});
   const title = t("saveForLater");
-  ext.contextMenus.create({ id: SAVE_FOR_LATER_LINK_MENU, title, contexts: ["link"], targetUrlPatterns: SAVE_FOR_LATER_TARGETS });
-  ext.contextMenus.create({ id: SAVE_FOR_LATER_PAGE_MENU, title, contexts: ["page", "video"], documentUrlPatterns: SAVE_FOR_LATER_TARGETS });
+  // Reads lastError, so a menu that is somehow there already is no error.
+  const done = () => void ext.runtime?.lastError;
+  ext.contextMenus.create({ id: SAVE_FOR_LATER_LINK_MENU, title, contexts: ["link"], targetUrlPatterns: SAVE_FOR_LATER_TARGETS }, done);
+  ext.contextMenus.create({ id: SAVE_FOR_LATER_PAGE_MENU, title, contexts: ["page", "video"], documentUrlPatterns: SAVE_FOR_LATER_TARGETS }, done);
 }
-ext.runtime?.onInstalled?.addListener(() => void installContextMenus());
-ext.runtime?.onStartup?.addListener(() => void installContextMenus());
+// Install and startup can both fire as the browser starts; one at a time, or
+// both clear the menus before either adds them and the second add clashes.
+let contextMenusInstalled: Promise<void> = Promise.resolve();
+function installContextMenus() {
+  contextMenusInstalled = contextMenusInstalled.then(createContextMenus, createContextMenus);
+}
+ext.runtime?.onInstalled?.addListener(installContextMenus);
+ext.runtime?.onStartup?.addListener(installContextMenus);
 
 async function reportSave(tabId: number | undefined, outcome: SaveOutcome) {
   if (typeof tabId !== "number") return;
